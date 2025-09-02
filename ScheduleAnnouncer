@@ -1,0 +1,214 @@
+(function getSheetData() {
+  let isFetching = false;
+  let lastUpdateTime = null;
+  let previousData = null;
+
+  function fetchSheetData() {
+    if (isFetching) {
+      console.log("Запрос уже выполняется, пропускаем...");
+      return;
+    }
+
+    isFetching = true;
+
+    const SPREADSHEET_ID = "1JCy8DvU92XQQCIHMxfI1k2arK1YqOspeVFyZlrn0_lo";
+    const SHEET_ID = "823683127";
+    const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?gid=${SHEET_ID}`;
+
+    fetch(url)
+      .then((response) => response.text())
+      .then((data) => {
+        const json = JSON.parse(data.substring(47).slice(0, -2));
+        const result = json.table.rows.map((row) => {
+          return row.c.map((cell) => cell?.v || "");
+        });
+
+        lastUpdateTime = new Date();
+
+        const newData = formatData(result);
+
+        // Сравниваем с предыдущими данными
+        if (previousData) {
+          detectChanges(previousData, newData);
+        }
+
+        previousData = newData;
+      })
+      .catch((error) => {
+        console.error("❌ Ошибка:", error);
+      })
+      .finally(() => {
+        isFetching = false;
+      });
+  }
+
+  function time() {
+    const now = new Date();
+    const options = {
+      timeZone: "America/New_York",
+      timeZoneName: "short",
+      hour12: true,
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    };
+
+    return new Intl.DateTimeFormat("en-US", options).format(now);
+  }
+
+  let audioElement = null;
+  let userInteracted = false;
+
+  document.addEventListener("click", () => {
+    if (!userInteracted) {
+      console.log("✅ Аудио инициализировано");
+      userInteracted = true;
+      audioElement = new Audio(
+        "https://raw.githubusercontent.com/Andrererey/QuestSound/main/Sound%20effect%20-%20Taking%20quest%20wow%200.mp3"
+      );
+      audioElement.volume = 1;
+    }
+  });
+
+  const playAlertSound = () => {
+    if (!userInteracted || !audioElement) return;
+
+    try {
+      audioElement.currentTime = 0;
+      audioElement.play().catch((error) => {
+        console.log("Ошибка воспроизведения:", error);
+      });
+    } catch (error) {
+      console.log("Ошибка воспроизведения звука:", error);
+    }
+  };
+
+  function formatData(result) {
+    const columns = [
+      4, 5, 6, 8, 9, 10, 12, 13, 14, 16, 17, 18, 20, 21, 22, 24, 25, 26, 28, 29,
+      30,
+    ];
+
+    const timezoneArrays = Array(7)
+      .fill()
+      .map(() => []);
+
+    if (!result) return timezoneArrays;
+
+    result.forEach((array, rowIndex) => {
+      if (rowIndex === 0) return;
+
+      const filteredArray = array.filter((item, index) =>
+        columns.includes(index)
+      );
+
+      for (let i = 0; i < 7; i++) {
+        const baseIndex = i * 3;
+        if (baseIndex + 2 < filteredArray.length) {
+          const time = filteredArray[baseIndex];
+          const raid = filteredArray[baseIndex + 1];
+          const fullSpots = filteredArray[baseIndex + 2];
+
+          if (time || raid || fullSpots) {
+            timezoneArrays[i].push({
+              time,
+              raid,
+              fullSpots: fullSpots === "" ? null : Number(fullSpots),
+            });
+          }
+        }
+      }
+    });
+
+    return timezoneArrays;
+  }
+
+  function detectChanges(oldData, newData) {
+    const changes = [];
+
+    for (let timezoneIndex = 0; timezoneIndex < 7; timezoneIndex++) {
+      const oldTimezone = oldData[timezoneIndex];
+      const newTimezone = newData[timezoneIndex];
+
+      for (let raidIndex = 0; raidIndex < newTimezone.length; raidIndex++) {
+        const newRaid = newTimezone[raidIndex];
+
+        const oldRaid = findMatchingRaid(oldTimezone, newRaid, raidIndex);
+
+        if (oldRaid) {
+          const oldSpots = oldRaid.fullSpots;
+          const newSpots = newRaid.fullSpots;
+
+          if (
+            oldSpots !== newSpots &&
+            newSpots !== null &&
+            oldSpots !== null &&
+            oldSpots >= 3 &&
+            newSpots <= 2
+          ) {
+            changes.push({
+              timezone: timezoneIndex + 1,
+              time: newRaid.time,
+              raid: newRaid.raid,
+              oldSpots: oldSpots,
+              newSpots: newSpots,
+            });
+          }
+        }
+      }
+    }
+
+    if (changes.length > 0) {
+      const timeNow = time();
+      console.log("🚨 ОБНАРУЖЕНЫ ИЗМЕНЕНИЯ:", timeNow);
+
+      playAlertSound();
+
+      setTimeout(() => {
+        let alertMessage = `🚨 ОБНАРУЖЕНЫ ИЗМЕНЕНИЯ\nВремя: ${timeNow}\n\n`;
+
+        const getSpotsText = (count) => {
+          if (count === 1) return "место";
+          if (count >= 2 && count <= 4) return "места";
+          return "мест";
+        };
+
+        changes.forEach((change, index) => {
+          const spotsText = getSpotsText(change.newSpots);
+          const logMessage =
+            `📍 Столбец ${change.timezone} | ${change.time} | ${change.raid} | ` +
+            `Было: ${change.oldSpots !== null ? change.oldSpots : "N/A"} → ` +
+            `Осталось ${change.newSpots} ${spotsText}`;
+
+          console.log(logMessage);
+          alertMessage += `${index + 1}. ${logMessage}\n`;
+        });
+
+        alert(alertMessage);
+      }, 100);
+    }
+  }
+
+  function findMatchingRaid(oldTimezone, newRaid, index) {
+    if (
+      oldTimezone[index] &&
+      oldTimezone[index].time === newRaid.time &&
+      oldTimezone[index].raid === newRaid.raid
+    ) {
+      return oldTimezone[index];
+    }
+
+    return oldTimezone.find(
+      (raid) => raid.time === newRaid.time && raid.raid === newRaid.raid
+    );
+  }
+
+  fetchSheetData();
+
+  const intervalId = setInterval(fetchSheetData, 5000);
+
+  return () => clearInterval(intervalId);
+})();
